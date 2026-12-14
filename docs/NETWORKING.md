@@ -51,6 +51,19 @@ network, because room codes live in separate namespaces.
 The relay only routes messages. To make the server authoritative instead, run `Match` in Node,
 since `src/game` has no DOM dependencies, and send the same `HostMsg` messages.
 
+### HTTP polling (`net/httpTransport.ts`, relay `POST /http`)
+For pages that cannot open a WebSocket to the relay. Inside a Dynatrace app the page may only
+talk to its own origin, so the SERVER option switches to this transport automatically and posts to
+the app function `/api/relay`, which forwards to `https://paco-showdown-relay.onrender.com/http`.
+Same relay protocol as the WebSocket (`{op:'host'|'join'|'send'|'kick'}`), so HTTP and WebSocket
+players can share a room.
+- Request `{sid?, ops?, poll?}`: no `sid` starts a session; `ops` are applied in order
+  (`{op:'leave'}` ends it); with `poll` the reply carries queued messages, held up to `poll` ms
+  (max 10 s) until one arrives. Reply `{sid, msgs}`.
+- The client keeps one long poll open and sends outgoing messages in batches (one request in
+  flight). A session that has not polled for 20 s is dropped like a closed socket.
+- Force it anywhere with `?net=http` (endpoint: `?relayHttp=URL` or `VITE_RELAY_HTTP_URL`).
+
 ## Protocol (`net/protocol.ts`, version 4)
 Client → host: `hello{v, profile}`, `profile{profile}` (lobby only), `input{dir}`, `ping{at}`.
 Host → client: `welcome{id, code}`, `reject{reason}`, `lobby{players}`, `start`, `reset`,

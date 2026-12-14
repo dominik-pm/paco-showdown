@@ -148,6 +148,53 @@ describe('multiplayer over the WebSocket relay', () => {
   });
 });
 
+describe('multiplayer over the relay HTTP polling API', () => {
+  it('HTTP host and HTTP + WebSocket clients share a room', async () => {
+    const { startRelay } = await import('../server/relay.ts');
+    const { createWsFactory } = await import('../src/net/wsTransport.ts');
+    const { createHttpFactory } = await import('../src/net/httpTransport.ts');
+    const relay = startRelay(0, '127.0.0.1');
+    cleanups.push(() => void relay.close());
+    const port = await relay.ready;
+    const http = createHttpFactory(() => `http://127.0.0.1:${port}/http`, { timeoutMs: 0 });
+    const ws = createWsFactory(() => `ws://127.0.0.1:${port}`, { timeoutMs: 0 });
+
+    const hostT = await http.host();
+    const host = new HostRoom(hostT, { nick: 'H', pacSkin: 'classic', ghostSkin: 'blaze' });
+    const c1 = new ClientRoom(await http.join(hostT.code), { nick: 'A', pacSkin: 'cool', ghostSkin: 'frosty' });
+    const c2 = new ClientRoom(await ws.join(hostT.code), { nick: 'B', pacSkin: 'girl', ghostSkin: 'wisp' });
+    cleanups.push(() => c1.dispose(), () => c2.dispose(), () => hostT.close());
+    await until(() => c1.players.length === 3 && c2.players.length === 3, 5000);
+    host.start();
+    await until(() => !!c1.view() && !!c2.view(), 5000);
+    c1.setInput('up');
+    c2.setInput('left');
+    const inputs = () => (host.match as unknown as { inputs: Map<string, string> }).inputs;
+    await until(() => inputs().get(c1.myId) === 'up' && inputs().get(c2.myId) === 'left', 5000);
+    await expect(http.join('NOPE1')).rejects.toThrow('Room not found');
+  });
+
+  it('tells clients when the host leaves and ends idle sessions', async () => {
+    const { startRelay } = await import('../server/relay.ts');
+    const { createHttpFactory } = await import('../src/net/httpTransport.ts');
+    const relay = startRelay(0, '127.0.0.1');
+    cleanups.push(() => void relay.close());
+    const port = await relay.ready;
+    const http = createHttpFactory(() => `http://127.0.0.1:${port}/http`, { timeoutMs: 0 });
+    const hostT = await http.host();
+    const c = await http.join(hostT.code);
+    let reason = '';
+    c.onClose((r) => (reason = r));
+    await until(() => relay.status().players === 2);
+    hostT.close();
+    await until(() => reason !== '', 5000);
+    expect(reason).toBe('Host closed the room');
+    await until(() => relay.status().rooms === 0 && relay.status().connections === 0, 5000);
+    const r = await fetch(`http://127.0.0.1:${port}/http`, { method: 'POST', body: JSON.stringify({ sid: 'gone', poll: 0 }) });
+    expect(await r.json()).toMatchObject({ msgs: [{ op: 'closed' }] });
+  });
+});
+
 describe('relay REST status endpoint', () => {
   it('GET /status reports health, rooms and players', async () => {
     const { startRelay } = await import('../server/relay.ts');

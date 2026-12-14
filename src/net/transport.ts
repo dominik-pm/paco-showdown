@@ -33,7 +33,7 @@ export interface NetFactory {
   join(code: string): Promise<ClientTransport>;
 }
 
-export type NetKind = 'peer' | 'ws' | 'local';
+export type NetKind = 'peer' | 'ws' | 'http' | 'local';
 
 /** Tiny multi-listener helper used by transport implementations. */
 export class Listeners<A extends unknown[]> {

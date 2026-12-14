@@ -127,7 +127,7 @@ export class App {
   private async connecting<T>(label: string, work: () => Promise<T>): Promise<T> {
     this.toast(label);
     const slow = window.setTimeout(
-      () => this.toast(this.netKind === 'ws' ? 'WAKING UP GAME SERVER... (UP TO 1 MIN)' : 'STILL CONNECTING...'),
+      () => this.toast(this.netKind === 'ws' || this.netKind === 'http' ? 'WAKING UP GAME SERVER... (UP TO 1 MIN)' : 'STILL CONNECTING...'),
       2500,
     );
     try {
@@ -530,7 +530,7 @@ export class App {
       : room.started
         ? 'WAITING FOR HOST TO RETURN TO THE ROOM...'
         : 'WAITING FOR HOST TO START...';
-    $('#lobby-net').textContent = this.netKind === 'ws' ? 'NETWORK: GAME SERVER' : this.netKind === 'peer' ? 'NETWORK: WEBRTC (P2P)' : 'NETWORK: LOCAL TABS';
+    $('#lobby-net').textContent = this.netKind === 'ws' || this.netKind === 'http' ? 'NETWORK: GAME SERVER' : this.netKind === 'peer' ? 'NETWORK: WEBRTC (P2P)' : 'NETWORK: LOCAL TABS';
     $('#btn-start-multi').classList.toggle('hidden', !host);
     this.renderLobby(room.players, room.myId);
     this.mountProfileEditor('lobby', true);
