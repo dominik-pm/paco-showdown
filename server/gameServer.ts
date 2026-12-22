@@ -3,14 +3,17 @@
  * the whole game state. Players only send inputs and draw the snapshots they get back.
  *
  * HTTP (same port):  GET /status → JSON health/status
- * WebSocket on any path: messages from src/net/gameProtocol.ts.
+ * WebSocket on any path: messages from src/net/gameProtocol.ts, or a WebRTC handshake
+ * (src/net/rtcSignal.ts) after which the same messages go over data channels.
  */
 import { createServer } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { SIM_HZ } from '../src/config.ts';
 import { GAME_PROTOCOL_VERSION, parsePlayerMsg, type ServerMsg } from '../src/net/gameProtocol.ts';
 import { makeRoomCode } from '../src/net/roomCode.ts';
+import { parseRtcSignal, type RtcSignal } from '../src/net/rtcSignal.ts';
 import { GameRoom, type PlayerConn, type Seat } from './gameRoom.ts';
+import type { RtcConnector, RtcSession } from './rtc.ts';
 
 const MAX_MSG_BYTES = 16 * 1024;
 /** Keeps idle sockets alive through proxies and finds dead ones (within two beats). */
@@ -23,10 +26,25 @@ const MAX_MSG_BURST = 240;
 /** Snapshots are skipped while this much is still unsent: old ones are useless anyway. */
 const MAX_BUFFERED_BYTES = 32 * 1024;
 
+/** Time for the last WebRTC messages to arrive before the connection closes. */
+const CLOSE_DELAY_MS = 200;
+/** Handshake messages per connection (an offer plus its candidates). */
+const MAX_SIGNALS = 64;
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export interface GameServerOptions {
   port: number;
   host?: string;
   maxRooms?: number;
+  /** Offers WebRTC to players. Without it everything stays on the WebSocket. */
+  rtc?: RtcConnector | null;
 }
 
 export interface GameServerHandle {
@@ -61,6 +79,7 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
         ok: true,
         service: 'paco-showdown-game',
         protocol: GAME_PROTOCOL_VERSION,
+        webrtc: !!opts.rtc,
         uptimeSec: Math.round((Date.now() - startedAt) / 1000),
         rooms: rooms.size,
         matches,
@@ -92,7 +111,17 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
     let budgetAt = performance.now();
     let closed = false;
 
+    /** Frees the player's place; nothing they send counts any more. */
+    const end = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(helloTimer);
+      if (!place) return;
+      place.room.leave(place.seat);
+      removeIfEmpty(place.room);
+    };
     const refuse = (reason: string) => {
+      end();
       conn.send(JSON.stringify({ t: 'end', reason } satisfies ServerMsg));
       conn.close();
     };
@@ -100,18 +129,12 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
     helloTimer.unref?.();
 
     return {
-      message(text: string) {
+      message(raw: unknown) {
         if (closed) return;
         const now = performance.now();
         budget = Math.min(MAX_MSG_BURST, budget + ((now - budgetAt) / 1000) * MAX_MSG_RATE);
         budgetAt = now;
         if (--budget < 0) return refuse('Too many messages');
-        let raw: unknown;
-        try {
-          raw = JSON.parse(text);
-        } catch {
-          return;
-        }
         const msg = parsePlayerMsg(raw);
         if (!msg) return;
         if (place) {
@@ -127,36 +150,72 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
         if (typeof seat === 'string') return refuse(seat);
         place = { room, seat };
       },
-      close() {
-        if (closed) return;
-        closed = true;
-        clearTimeout(helloTimer);
-        if (!place) return;
-        place.room.leave(place.seat);
-        removeIfEmpty(place.room);
-      },
+      close: end,
     };
   };
 
   // ---------------------------------------------------------------- connections
 
   const alive = new WeakSet<WebSocket>();
+  let nextConn = 1;
   wss.on('connection', (ws) => {
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
     ws.on('error', () => ws.terminate());
-    const send = (json: string) => {
+    let rtc: RtcSession | null = null;
+    /** The player talks to us over the data channels (decided by where they say hello). */
+    let onRtc = false;
+    const wsSend = (json: string) => {
       if (ws.readyState === ws.OPEN) ws.send(json);
     };
+    const close = () => {
+      if (!rtc) return ws.close();
+      // Closing at once would drop (or overtake) messages that are still on their way.
+      setTimeout(() => {
+        rtc?.close();
+        ws.close();
+      }, CLOSE_DELAY_MS);
+    };
     const player = serve({
-      send,
+      send: (json) => (onRtc ? rtc!.send(json) : wsSend(json)),
       sendFast: (json) => {
-        if (ws.bufferedAmount < MAX_BUFFERED_BYTES) send(json);
+        if (onRtc) rtc!.sendFast(json);
+        else if (ws.bufferedAmount < MAX_BUFFERED_BYTES) wsSend(json);
       },
-      close: () => ws.close(),
+      close,
     });
-    ws.on('message', (data) => player.message(String(data)));
-    ws.on('close', () => player.close());
+
+    const signal = (msg: RtcSignal) => {
+      if (!rtc) {
+        try {
+          rtc = opts.rtc?.(`c${nextConn++}`, {
+            signal: (m) => wsSend(JSON.stringify(m)),
+            message: (text) => {
+              onRtc = true;
+              player.message(parseJson(text));
+            },
+            lost: () => onRtc && ws.terminate(),
+          }) ?? null;
+        } catch (e) {
+          console.warn(`WebRTC unavailable: ${(e as Error).message}`);
+        }
+      }
+      if (rtc) rtc.signal(msg);
+      else wsSend(JSON.stringify({ t: 'rtc', off: true } satisfies RtcSignal));
+    };
+    let signals = 0;
+    ws.on('message', (data) => {
+      const raw = parseJson(String(data));
+      const s = parseRtcSignal(raw);
+      if (!s) {
+        if (!onRtc) player.message(raw);
+      } else if (++signals <= MAX_SIGNALS) signal(s);
+    });
+    // The WebSocket stays open next to WebRTC: it notices a vanished player much faster.
+    ws.on('close', () => {
+      player.close();
+      close();
+    });
   });
 
   const beat = setInterval(() => {

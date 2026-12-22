@@ -55,6 +55,11 @@ export class OnlineRoom implements GameSession {
     return this.players.some((p) => p.isHost && p.id === this.myId);
   }
 
+  /** What carries the connection: WebRTC, or the WebSocket if WebRTC is blocked. */
+  get via(): GameLink['via'] {
+    return this.link.via;
+  }
+
   get over(): boolean {
     return this.last?.phase === 'gameOver' && this.last.phaseLeft <= 0;
   }

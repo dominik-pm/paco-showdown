@@ -227,10 +227,3 @@ describe('relay REST status endpoint', () => {
     await expect(f.host()).rejects.toThrow('Cannot reach game server');
   });
 });
-
-describe('peer reconnect backoff', () => {
-  it('grows and is capped', async () => {
-    const { reconnectDelay } = await import('../src/net/peerTransport.ts');
-    expect([0, 1, 2, 3, 10].map(reconnectDelay)).toEqual([500, 1000, 2000, 4000, 5000]);
-  });
-});

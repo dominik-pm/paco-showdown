@@ -31,10 +31,11 @@ jobs:
         with:
           name: screenshots
           path: screenshots/
-      # Production build (WebRTC multiplayer) packaged for Pages.
+      # Production build packaged for Pages. Multiplayer needs the repository variable
+      # GAME_SERVER_URL (Settings → Secrets and variables → Actions → Variables), e.g. wss://paco.example.com
       - run: npm run build
         env:
-          VITE_NET: peer
+          VITE_GAME_SERVER: ${{ vars.GAME_SERVER_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

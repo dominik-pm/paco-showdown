@@ -1,6 +1,6 @@
 /**
  * Transport abstraction. The game only talks to these interfaces, so swapping
- * WebRTC (PeerJS) for a WebSocket relay or BroadcastChannel is a factory change.
+ * a WebSocket relay for HTTP polling or BroadcastChannel is a factory change.
  * Messages are plain JSON-serialisable values; validation happens in protocol.ts.
  *
  * To add a transport: implement NetFactory and register it in net/index.ts.
@@ -34,9 +34,9 @@ export interface NetFactory {
 }
 
 /** Networks where the match runs in the host's browser and messages go through a HostTransport. */
-export type HostedNetKind = 'peer' | 'ws' | 'http' | 'local';
+export type HostedNetKind = 'ws' | 'http' | 'local';
 
-/** `online` = the authoritative game server (gameLink.ts), which runs the match itself. */
+/** `online` = the authoritative game server over WebRTC (gameLink.ts), which runs the match itself. */
 export type NetKind = 'online' | HostedNetKind;
 
 /** Tiny multi-listener helper used by transport implementations. */

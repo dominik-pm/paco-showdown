@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:online": "node scripts/smoke-online.mjs",
     "server": "node server/main.ts",
     "relay": "node server/relay.ts",
     "check": "npm run typecheck && npm run test && npm run build",
@@ -19,7 +20,7 @@
   },
   "dependencies": {
     "@fontsource/press-start-2p": "^5.2.5",
-    "peerjs": "^1.5.5",
+    "node-datachannel": "^0.33.7",
     "ws": "^8.18.0"
   },
   "devDependencies": {

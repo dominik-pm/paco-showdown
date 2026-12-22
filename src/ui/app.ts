@@ -25,8 +25,7 @@ type Screen = 'title' | 'setup' | 'lobby' | 'dev' | 'game' | 'over';
 const MENU_SCREENS: Screen[] = ['title', 'setup', 'lobby', 'dev'];
 const DEV_KEY = 'paco.dev';
 const NET_LABEL: Record<NetKind, string> = {
-  online: 'GAME SERVER',
-  peer: 'WEBRTC (P2P)',
+  online: 'WEBRTC',
   ws: 'GAME SERVER',
   http: 'GAME SERVER',
   local: 'LOCAL TABS',
@@ -45,7 +44,7 @@ export class App {
   readonly renderer: Renderer;
   readonly input: Input;
   profile: Profile = loadProfile();
-  /** Multiplayer transport chosen on the setup screen: WebRTC (peer) or our WebSocket server (ws). */
+  /** Multiplayer transport chosen on the setup screen: game server over WebRTC (online) or the relay (ws). */
   netKind: NetKind = loadNetKind();
   mode: 'single' | 'multi' | 'hunt' = 'single';
   screen: Screen = 'title';
@@ -128,7 +127,7 @@ export class App {
     }
   }
 
-  /** Selects the multiplayer network (WebRTC or game server) and highlights its button. */
+  /** Selects the multiplayer network (game server over WebRTC, or relay) and highlights its button. */
   setNetKind(k: NetKind): void {
     this.netKind = k;
     if (k !== 'local') saveNetKind(k);
@@ -219,7 +218,7 @@ export class App {
         u.hash = '';
         u.searchParams.set('room', $('#room-code').textContent ?? '');
         // The joiner must use the same network as the host.
-        if (this.netKind === 'peer') u.searchParams.delete('net');
+        if (this.netKind === 'online') u.searchParams.delete('net');
         else u.searchParams.set('net', this.netKind);
         void navigator.clipboard?.writeText(u.toString());
         this.toast('LINK COPIED');
@@ -583,7 +582,8 @@ export class App {
       : host
         ? 'SHARE THIS CODE WITH FRIENDS (MAX 5 PLAYERS)'
         : 'WAITING FOR HOST TO START...';
-    $('#lobby-net').textContent = `NETWORK: ${NET_LABEL[this.netKind]}`;
+    const fallback = room instanceof OnlineRoom && room.via === 'ws';
+    $('#lobby-net').textContent = `NETWORK: ${NET_LABEL[this.netKind]}${fallback ? ' BLOCKED, USING WEBSOCKET' : ''}`;
     $('#btn-start-multi').classList.toggle('hidden', !host || running);
     this.renderLobby(room.players, room.myId);
   }
