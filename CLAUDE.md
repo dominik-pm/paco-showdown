@@ -2,7 +2,7 @@
 
 An original multiplayer maze-chase game (Pac-Man genre) for the browser, written in TypeScript with
 no game framework. You can play single player (Paco against AI ghosts) or multiplayer, where one
-player is Paco and the others are ghosts, over WebRTC. The full spec is in `docs/PLAN.md` and
+player is Paco and the others are ghosts, over WebRTC on an authoritative game server. The full spec is in `docs/PLAN.md` and
 `docs/GAME_RULES.md`.
 
 ## Commands
@@ -14,7 +14,9 @@ player is Paco and the others are ghosts, over WebRTC. The full spec is in `docs
 | Production build → `dist/` | `npm run build` |
 | E2E smoke (headless Chromium, writes `screenshots/`) | `npm run build && npm run smoke` |
 | Everything CI runs | `npm run check` |
-| WebSocket game server (local) | `npm run relay` (port 8787, `GET /status`) |
+| Game server (local) | `npm run server` (TCP 8788, UDP 50000, `GET /status`) |
+| E2E online play (two browsers + game server) | `npm run build && npm run smoke:online` |
+| WebSocket relay (local) | `npm run relay` (port 8787, `GET /status`) |
 
 Run `npm run check` before every commit. After any visual or UI change, also run `npm run smoke`
 and look at the PNGs in `screenshots/`.
@@ -25,10 +27,11 @@ left, skip intro). They're implemented as `DevOptions` in `src/game/match.ts` an
 `tests/dev.test.ts`. When you add a new mechanic, add a dev switch for it too (Match option +
 checkbox in `index.html` `#screen-dev` + `App.DEV_FLAGS`).
 
-Multiplayer network (WEBRTC / SERVER) is picked on the multiplayer setup screen; the server URL is
-hard-coded as `RELAY_URL` in `src/net/wsTransport.ts`.
+Multiplayer network is picked on the multiplayer setup screen: WEBRTC = our game server (URL from
+`VITE_GAME_SERVER`), SERVER = the relay (`RELAY_URL` in `src/net/wsTransport.ts`), where the match
+runs in the host's browser.
 
-Useful URL params: `?net=local` (multiplayer between tabs, no network), `?net=ws&relay=ws://host:8787`,
+Useful URL params: `?server=wss://host` (game server), `?net=local` (multiplayer between tabs, no network), `?net=ws&relay=ws://host:8787`,
 and `?level=N` (start single player at level N).
 
 ## Release workflow (standing rule)
@@ -51,26 +54,34 @@ src/game/           PURE simulation. No DOM, no audio, no Date/Math.random (seed
   level.ts          one maze in play: Paco, ghosts, dots, power streaks, Paco-Monster
   match.ts          lives, levels, phases, multiplayer roles → snapshot()
   snapshot.ts       serialisable Snapshot type (what renderer/audio/network consume)
-src/session/        LocalSession (single), HostRoom (multi host, authoritative), ClientRoom (interpolating client)
-src/net/            transport.ts interfaces + peer (WebRTC/PeerJS), ws (relay), local (BroadcastChannel); protocol.ts validation
+  predict.ts        runs one player's own character ahead of the server
+src/session/        LocalSession (single), OnlineRoom + MatchView (game server: prediction, snapshot buffer, reconnect),
+                    HostRoom + ClientRoom (match in the host's browser: relay, local tabs)
+src/net/            gameLink.ts + gameProtocol.ts + rtcSignal.ts (game server); transport.ts interfaces, ws/http (relay),
+                    local (BroadcastChannel), protocol.ts (browser-hosted)
 src/render/         Canvas2D renderer, sprites from ASCII pixel maps, maze outline via distance transform, fog of war
 src/audio/          WebAudio synth, original jingles + looping MENU_THEME (songs.ts), GameAudio maps snapshot → sounds
 src/ui/             HTML/CSS screens + App (main loop); carousel.ts = ◀ ▶ character picker (setup + lobby). src/skins/catalog.ts = skin data.
+server/main.ts      Authoritative game server: gameServer.ts (connections), gameRoom.ts (lobby + Match), rtc.ts (WebRTC)
 server/relay.ts     Node WebSocket relay (only routes messages) + REST GET /status; deployed to Render via render.yaml
 ```
 Data flow: `input → session.setInput → Match.step (60 Hz fixed) → Snapshot → Renderer + GameAudio`.
-In multiplayer, the host runs the `Match` and broadcasts snapshots at 30 Hz. Clients only send
-`{t:'input'}`.
+In multiplayer the game server runs the `Match` and sends snapshots at 30 Hz; players only send
+inputs. Read `docs/NETWORKING.md` before touching the netcode.
 
 ## Invariants / conventions
-- `src/game/**` must stay framework- and DOM-free so it runs in Vitest and on the host. Randomness
+- `src/game/**` must stay framework- and DOM-free so it runs in Vitest and on the game server. Randomness
   must come from the seeded `createRng`.
 - Every gameplay rule change needs a test in `tests/level.test.ts` or `tests/match.test.ts`.
 - One-shot sounds are `GameEvent`s (`seq` is played once). Looping sounds are derived from
   snapshot state in `audio/audio.ts`. Never play sounds from the simulation.
+- Everything the server imports (`server/`, `src/game`, `src/net/gameProtocol.ts`, ...) runs in Node
+  with plain type stripping: no enums, no constructor parameter properties, no DOM.
+- `Level.predictStep` must move a character exactly like `Level.step` (`tests/predict.test.ts`).
 - When you add a network message, add its type in `net/protocol.ts` **and** its validation in
-  `parseClientMsg`/`parseHostMsg`. Bump `PROTOCOL_VERSION` on breaking changes.
-- New transports implement `NetFactory` (`net/transport.ts`) and register in `net/index.ts`.
+  `parseClientMsg`/`parseHostMsg` (game server: `net/gameProtocol.ts`, `parsePlayerMsg`/`parseServerMsg`).
+  Bump the protocol version on breaking changes.
+- New browser-hosted transports implement `NetFactory` (`net/transport.ts`) and register in `net/index.ts`.
   Nothing else should know which transport is in use.
 - Maps must pass `validateMapDef`. The test suite checks for exactly 4 power balls, no dead ends,
   full reachability, no 2×2 open areas, and the house door on top.

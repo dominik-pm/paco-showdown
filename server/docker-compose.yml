@@ -1,0 +1,15 @@
+# Game server for a home network. See "Hosting the game server" in docs/NETWORKING.md.
+#   docker compose -f server/docker-compose.yml up -d --build
+services:
+  paco-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    # WebRTC works best without Docker's own address translation in between.
+    network_mode: host
+    environment:
+      PORT: 8788 # HTTP + WebSocket, behind the reverse proxy
+      RTC_PORT: 50000 # UDP, forwarded by the router
+      # Where players reach RTC_PORT: public host name or IP, plus the LAN IP for players at home.
+      RTC_ANNOUNCE: ${RTC_ANNOUNCE:?set it to e.g. "paco.example.com,192.168.1.20"}

@@ -26,6 +26,9 @@ jobs:
       - run: npm i --no-save playwright
       - run: npx playwright install --with-deps chromium
       - run: npm run smoke
+      - run: npm run smoke:online
+        env:
+          REQUIRE_RTC: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

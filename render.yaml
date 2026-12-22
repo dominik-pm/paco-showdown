@@ -17,7 +17,7 @@ services:
     # Only redeploy the server when server code changes.
     buildFilter:
       paths:
-        - server/**
+        - server/relay.ts
         - package.json
         - package-lock.json
         - render.yaml

@@ -66,7 +66,9 @@ During the bonus, which lasts 15 s:
 * Ghost players see only fog-of-war circles: radius 3 tiles around every ghost and 6.5 tiles
   around their own. Player-controlled ghosts show their nickname.
 * Disconnects: a ghost who leaves is replaced by AI. If Paco leaves, the next player takes over
-  and no life is lost.
+  and no life is lost. On the game server, players who only lost the connection have 3 s before
+  that happens and can rejoin the match later as one of the AI ghosts; if the host leaves, the
+  next player becomes the host.
 
 ## Lobby
 Until the host presses START, every player can change their nickname, Paco skin, and ghost skin

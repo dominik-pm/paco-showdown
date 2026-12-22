@@ -3,7 +3,7 @@
 See the tree and data flow in `CLAUDE.md`. Key design decisions:
 
 1. **Pure, seeded simulation** (`src/game`). This makes rules unit-testable and lets the
-   multiplayer host (or a future server) run the exact same code.
+   game server, the browser and client-side prediction run the exact same code.
 2. **Snapshot as the only interface** between the simulation and presentation. Single player,
    the host, and clients all share one rendering and audio path.
 3. **Centre-to-centre movement** (`movement.ts`). Steps never skip a tile centre, so turning and

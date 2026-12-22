@@ -8,8 +8,8 @@ is Paco. Everyone else is a ghost, sees the maze through fog of war, and tries t
 ## Features
 * **Single player**: classic rules (dots, 4 power balls, ghost streaks of 200/400/800/1600…,
   3 lives) against AI ghosts with four distinct personalities.
-* **Multiplayer** (2–5 players) over **WebRTC**: host a room, share the 5-letter code, and
-  friends join. Paco and the ghosts are played by humans, and AI fills the empty ghost slots.
+* **Multiplayer** (2–5 players) over **WebRTC** on a game server you host yourself: open a room, share
+  the 5-letter code, and friends join. Paco and the ghosts are played by humans, and AI fills the empty ghost slots.
   Catching Paco is worth +1000 and makes you the next Paco. Each player has 2 lives.
 * **Paco-Monster bonus**: clear the board and Paco grows to
   double size, smashes walls, and hunts the ghosts for 15 seconds with its own heavy music, crunching sounds and a screen shake on
@@ -34,12 +34,15 @@ Controls: arrows or WASD (swipe or the on-screen D-pad on touch screens), **P** 
 mute, **Esc** menu.
 
 * Multiplayer between browser tabs, no network needed: `http://localhost:5173/?net=local`
-* Through the WebSocket relay instead of WebRTC: run `npm run relay`, then open `?net=ws`
+* On the game server: run `npm run server` next to `npm run dev` and pick WEBRTC. Hosting it for
+  friends: see [networking](docs/NETWORKING.md#hosting-the-game-server)
+* Through the WebSocket relay instead: run `npm run relay`, then open `?net=ws`
 
 ## Develop
 ```bash
 npm run check        # typecheck + unit tests + build
 npm run smoke        # headless browser playthrough (after build), screenshots in ./screenshots
+npm run smoke:online # two browsers on a real game server (after build)
 ```
 Every push to the default branch runs CI and, if it passes, publishes the build to GitHub Pages: https://lodwrot.github.io/Paco-showdown/ (Settings → Pages → Source must be "GitHub Actions").
 
