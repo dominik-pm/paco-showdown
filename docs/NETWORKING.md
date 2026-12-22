@@ -4,7 +4,7 @@ There are two ways to play together:
 
 | Button | `?net=` | Who runs the match | Carried by |
 |---|---|---|---|
-| **WEBRTC** (default) | `online` | the **game server** (`server/main.ts`) | WebRTC, WebSocket as fallback |
+| **WEBRTC (SERVER)** (default) | `online` | the **game server** (`server/main.ts`) | WebRTC, WebSocket as fallback |
 | **SERVER** | `ws`, `http` | the host's browser | WebSocket or HTTP relay (`server/relay.ts`) |
 | – | `local` | the host's browser | BroadcastChannel (tabs of one browser, tests) |
 
@@ -79,7 +79,7 @@ the LAN IP for players at home. Host names are resolved again every minute, so d
 If your own DNS answers with the LAN address for the public name, use the public IP instead. The
 connection must have a public IPv4 address of its own (no carrier-grade NAT).
 
-Locally: `npm run server` and `npm run dev`, then use WEBRTC as usual (the page picks
+Locally: `npm run server` and `npm run dev`, then use WEBRTC (SERVER) as usual (the page picks
 `ws://localhost:8788` by itself). `npm run smoke:online` tests it all with two real browsers.
 
 ## Protocol (`net/gameProtocol.ts`, version 1)
@@ -97,7 +97,7 @@ last two snapshots. If the host leaves, the match ends. `session/hostRoom.ts` an
 `session/clientRoom.ts` hold the game protocol; `net/transport.ts` defines the transports.
 
 ### WebSocket relay (`server/relay.ts`)
-Players choose the network on the multiplayer screen: **WEBRTC** (game server, default) or
+Players choose the network on the multiplayer screen: **WEBRTC (SERVER)** (game server, default) or
 **SERVER** (WebSocket relay). The choice is saved in localStorage; `?net=` overrides it, and
 COPY LINK adds `net=ws` so friends land on the same network. Host and joiners must use the same
 network, because room codes live in separate namespaces.

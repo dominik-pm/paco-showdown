@@ -34,7 +34,7 @@ Controls: arrows or WASD (swipe or the on-screen D-pad on touch screens), **P** 
 mute, **Esc** menu.
 
 * Multiplayer between browser tabs, no network needed: `http://localhost:5173/?net=local`
-* On the game server: run `npm run server` next to `npm run dev` and pick WEBRTC. Hosting it for
+* On the game server: run `npm run server` next to `npm run dev` and pick WEBRTC (SERVER). Hosting it for
   friends: see [networking](docs/NETWORKING.md#hosting-the-game-server)
 * Through the WebSocket relay instead: run `npm run relay`, then open `?net=ws`
 

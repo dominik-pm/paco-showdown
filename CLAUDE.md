@@ -27,7 +27,7 @@ left, skip intro). They're implemented as `DevOptions` in `src/game/match.ts` an
 `tests/dev.test.ts`. When you add a new mechanic, add a dev switch for it too (Match option +
 checkbox in `index.html` `#screen-dev` + `App.DEV_FLAGS`).
 
-Multiplayer network is picked on the multiplayer setup screen: WEBRTC = our game server (URL from
+Multiplayer network is picked on the multiplayer setup screen: WEBRTC (SERVER) = our game server (URL from
 `VITE_GAME_SERVER`), SERVER = the relay (`RELAY_URL` in `src/net/wsTransport.ts`), where the match
 runs in the host's browser.
 
