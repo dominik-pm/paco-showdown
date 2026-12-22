@@ -1,8 +1,8 @@
-import { SIM_HZ } from '../config.ts';
 import type { Snapshot } from '../game/snapshot.ts';
 import type { Dir } from '../game/types.ts';
 import type { ClientTransport } from '../net/transport.ts';
 import { PROTOCOL_VERSION, parseHostMsg, type ClientMsg, type LobbyPlayer, type Profile } from '../net/protocol.ts';
+import { interpolate } from './interpolate.ts';
 import type { GameSession } from './types.ts';
 
 /**
@@ -102,21 +102,7 @@ export class ClientRoom implements GameSession {
   }
 
   view(): Snapshot | null {
-    const a = this.prev;
-    const b = this.last;
-    if (!b) return null;
-    if (!a || a.mapIndex !== b.mapIndex || a.level !== b.level || a.paco.playerId !== b.paco.playerId) return b;
-    const interval = Math.max(1, b.tick - a.tick) / SIM_HZ;
-    const t = Math.min(1, this.since / interval);
-    const lerp = (p: number, q: number) => (Math.abs(q - p) > 2 ? q : p + (q - p) * t);
-    return {
-      ...b,
-      paco: { ...b.paco, x: lerp(a.paco.x, b.paco.x), y: lerp(a.paco.y, b.paco.y), chomp: lerp(a.paco.chomp, b.paco.chomp) },
-      ghosts: b.ghosts.map((g, i) => {
-        const pg = a.ghosts[i];
-        return pg ? { ...g, x: lerp(pg.x, g.x), y: lerp(pg.y, g.y) } : g;
-      }),
-    };
+    return this.last && interpolate(this.prev, this.last, this.since);
   }
 
   /** Changes nickname/skins while still in the lobby. */

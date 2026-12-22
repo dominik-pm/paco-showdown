@@ -26,14 +26,18 @@ export interface ClientTransport {
 }
 
 export interface NetFactory {
-  readonly kind: NetKind;
+  readonly kind: HostedNetKind;
   /** Creates a room and resolves once clients can join. */
   host(): Promise<HostTransport>;
   /** Connects to a room; rejects with a readable Error if it can't. */
   join(code: string): Promise<ClientTransport>;
 }
 
-export type NetKind = 'peer' | 'ws' | 'http' | 'local';
+/** Networks where the match runs in the host's browser and messages go through a HostTransport. */
+export type HostedNetKind = 'peer' | 'ws' | 'http' | 'local';
+
+/** `online` = the authoritative game server (gameLink.ts), which runs the match itself. */
+export type NetKind = 'online' | HostedNetKind;
 
 /** Tiny multi-listener helper used by transport implementations. */
 export class Listeners<A extends unknown[]> {

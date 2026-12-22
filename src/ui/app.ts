@@ -3,6 +3,7 @@ import type { Snapshot } from '../game/snapshot.ts';
 import type { Dir } from '../game/types.ts';
 import { Input } from '../input/input.ts';
 import { getNetFactory, type NetKind } from '../net/index.ts';
+import { connectGame } from '../net/gameLink.ts';
 import { type LobbyPlayer, type Profile, sanitizeNick } from '../net/protocol.ts';
 import { isValidRoomCode, normalizeRoomCode } from '../net/roomCode.ts';
 import { Renderer } from '../render/renderer.ts';
@@ -13,6 +14,7 @@ import { Podium } from './podium.ts';
 import { Carousel } from './carousel.ts';
 import { ClientRoom } from '../session/clientRoom.ts';
 import { HostRoom } from '../session/hostRoom.ts';
+import { OnlineRoom } from '../session/onlineRoom.ts';
 import { LocalSession } from '../session/localSession.ts';
 import type { GameSession } from '../session/types.ts';
 import { GHOST_SKINS, PAC_SKINS, ghostSkin, isFestiveSkin } from '../skins/catalog.ts';
@@ -22,6 +24,15 @@ import { loadHighScore, loadNetKind, loadProfile, saveHighScore, saveNetKind, sa
 type Screen = 'title' | 'setup' | 'lobby' | 'dev' | 'game' | 'over';
 const MENU_SCREENS: Screen[] = ['title', 'setup', 'lobby', 'dev'];
 const DEV_KEY = 'paco.dev';
+const NET_LABEL: Record<NetKind, string> = {
+  online: 'GAME SERVER',
+  peer: 'WEBRTC (P2P)',
+  ws: 'GAME SERVER',
+  http: 'GAME SERVER',
+  local: 'LOCAL TABS',
+};
+type Room = HostRoom | ClientRoom | OnlineRoom;
+const isClosed = (room: Room) => !(room instanceof HostRoom) && room.closed;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -39,7 +50,9 @@ export class App {
   mode: 'single' | 'multi' | 'hunt' = 'single';
   screen: Screen = 'title';
   session: GameSession | null = null;
-  private room: HostRoom | ClientRoom | null = null;
+  private room: Room | null = null;
+  /** A game server room is being entered (ignore further clicks). */
+  private entering = false;
   private last = performance.now();
   private time = 0;
   private boardTimer = 0;
@@ -216,7 +229,7 @@ export class App {
         if (this.room instanceof HostRoom) {
           this.room.start({ highScore: loadHighScore() });
           this.startGame(this.room);
-        }
+        } else if (this.room instanceof OnlineRoom) this.room.start(loadHighScore());
         break;
       case 'leave':
       case 'menu':
@@ -480,8 +493,10 @@ export class App {
   }
 
   private async host(): Promise<void> {
+    if (this.netKind === 'online') return this.enterOnline('CREATING ROOM...');
     try {
-      const t = await this.connecting('CREATING ROOM...', () => getNetFactory(this.netKind).host());
+      const kind = this.netKind;
+      const t = await this.connecting('CREATING ROOM...', () => getNetFactory(kind).host());
       const room = new HostRoom(t, this.profile);
       this.room = room;
       room.onLobbyChange = (p) => this.renderLobby(p, room.myId);
@@ -495,24 +510,14 @@ export class App {
   private async join(): Promise<void> {
     const code = normalizeRoomCode($<HTMLInputElement>('#join-code').value);
     if (!isValidRoomCode(code)) return this.toast('ENTER A 5-CHARACTER ROOM CODE');
+    if (this.netKind === 'online') return this.enterOnline('JOINING...', code);
     try {
-      const t = await this.connecting('JOINING...', () => getNetFactory(this.netKind).join(code));
+      const kind = this.netKind;
+      const t = await this.connecting('JOINING...', () => getNetFactory(kind).join(code));
       const room = new ClientRoom(t, this.profile);
       this.room = room;
       room.onLobbyChange = (p) => this.renderLobby(p, room.myId);
-      room.onStart = () => this.startGame(room);
-      room.onClosed = (reason) => {
-        if (this.room !== room) return;
-        this.toast(reason.toUpperCase());
-        if (this.screen !== 'over') this.quit(false);
-        else $('#btn-room').classList.add('hidden');
-      };
-      room.onReset = () => {
-        if (this.room !== room) return;
-        if (this.screen === 'lobby') this.enterLobby(room);
-        // Reset can overtake the final snapshot on a laggy link: show the results we have.
-        else if (this.screen === 'game' && this.lastSnap) this.gameOver(this.lastSnap);
-      };
+      this.bindGuest(room);
       $('#room-code').textContent = code;
       this.enterLobby(room);
       $('#toast').classList.add('hidden');
@@ -521,27 +526,73 @@ export class App {
     }
   }
 
+  /** Creates (no code) or joins a room on the game server. */
+  private async enterOnline(label: string, code?: string): Promise<void> {
+    if (this.entering) return;
+    this.entering = true;
+    try {
+      const room = await this.connecting(label, () => OnlineRoom.enter(connectGame, this.profile, code));
+      this.room = room;
+      // The owner can change while the lobby is open, so refresh all of it.
+      room.onLobbyChange = () => {
+        if (this.room !== room || this.screen !== 'lobby') return;
+        // The host left while we wait for them after a match: it is on us to reopen the room.
+        if (room.isOwner && room.started && room.over) room.backToLobby();
+        this.showLobby(room);
+      };
+      this.bindGuest(room);
+      this.enterLobby(room);
+      $('#toast').classList.add('hidden');
+    } catch (e) {
+      this.toast(String((e as Error).message ?? e).toUpperCase());
+    } finally {
+      this.entering = false;
+    }
+  }
+
+  /** Reactions to a match that is run elsewhere (host's browser or game server). */
+  private bindGuest(room: ClientRoom | OnlineRoom): void {
+    room.onStart = () => this.startGame(room);
+    room.onClosed = (reason) => {
+      if (this.room !== room) return;
+      this.toast(reason.toUpperCase());
+      if (this.screen !== 'over') this.quit(false);
+      else $('#btn-room').classList.add('hidden');
+    };
+    room.onReset = () => {
+      if (this.room !== room) return;
+      if (this.screen === 'lobby') this.enterLobby(room);
+      // Reset can overtake the final snapshot on a laggy link: show the results we have.
+      else if (this.screen === 'game' && this.lastSnap) this.gameOver(this.lastSnap);
+    };
+  }
+
   /** Shows the lobby of the current room (first time and after every finished match). */
-  private enterLobby(room: HostRoom | ClientRoom): void {
-    const host = room instanceof HostRoom;
-    if (host) $('#room-code').textContent = room.code;
-    $('#lobby-hint').textContent = host
-      ? 'SHARE THIS CODE WITH FRIENDS (MAX 5 PLAYERS)'
-      : room.started
-        ? 'WAITING FOR HOST TO RETURN TO THE ROOM...'
-        : 'WAITING FOR HOST TO START...';
-    $('#lobby-net').textContent = this.netKind === 'ws' || this.netKind === 'http' ? 'NETWORK: GAME SERVER' : this.netKind === 'peer' ? 'NETWORK: WEBRTC (P2P)' : 'NETWORK: LOCAL TABS';
-    $('#btn-start-multi').classList.toggle('hidden', !host);
-    this.renderLobby(room.players, room.myId);
+  private enterLobby(room: Room): void {
+    this.showLobby(room);
     this.mountProfileEditor('lobby', true);
     this.show('lobby');
+  }
+
+  private showLobby(room: Room): void {
+    const running = !(room instanceof HostRoom) && room.started;
+    const host = room instanceof HostRoom || (room instanceof OnlineRoom && room.isOwner);
+    if (!(room instanceof ClientRoom)) $('#room-code').textContent = room.code;
+    $('#lobby-hint').textContent = running
+      ? 'WAITING FOR HOST TO RETURN TO THE ROOM...'
+      : host
+        ? 'SHARE THIS CODE WITH FRIENDS (MAX 5 PLAYERS)'
+        : 'WAITING FOR HOST TO START...';
+    $('#lobby-net').textContent = `NETWORK: ${NET_LABEL[this.netKind]}`;
+    $('#btn-start-multi').classList.toggle('hidden', !host || running);
+    this.renderLobby(room.players, room.myId);
   }
 
   /** Multiplayer game over → back to the same room's lobby (no re-hosting needed). */
   private backToRoom(): void {
     const room = this.room;
-    if (!room || (room instanceof ClientRoom && room.closed)) return this.quit(false);
-    if (room instanceof HostRoom) room.backToLobby();
+    if (!room || isClosed(room)) return this.quit(false);
+    if (room instanceof HostRoom || (room instanceof OnlineRoom && room.isOwner)) room.backToLobby();
     this.session = null;
     this.lastSnap = null;
     this.audio.stop();
@@ -599,7 +650,7 @@ export class App {
     $('#podium').classList.toggle('hidden', !multi);
     if (multi) this.podium.start(s.players, this.session?.myId ?? '');
     $('#btn-again').classList.toggle('hidden', multi);
-    const roomOpen = !!this.room && !(this.room instanceof ClientRoom && this.room.closed);
+    const roomOpen = !!this.room && !isClosed(this.room);
     $('#btn-room').classList.toggle('hidden', !multi || !roomOpen);
     $('#btn-room').textContent = 'BACK TO ROOM';
     $('#btn-again').textContent = this.devGame ? 'RETRY' : 'PLAY AGAIN';

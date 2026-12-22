@@ -28,11 +28,11 @@ export function saveHighScore(v: number): void {
 }
 
 /**
- * Multiplayer network choice: ?net=peer|ws|http|local wins, then the saved choice, then WebRTC
+ * Multiplayer network choice: ?net=online|peer|ws|http|local wins, then the saved choice, then WebRTC
  * (the game server inside a Dynatrace app, where WebRTC signalling is blocked).
  */
 export function loadNetKind(): NetKind {
-  const ok = (v: string | null): v is NetKind => v === 'peer' || v === 'ws' || v === 'http' || v === 'local';
+  const ok = (v: string | null): v is NetKind => v === 'online' || v === 'peer' || v === 'ws' || v === 'http' || v === 'local';
   const q = new URLSearchParams(location.search).get('net');
   if (ok(q)) return q;
   const saved = localStorage.getItem(NET);
