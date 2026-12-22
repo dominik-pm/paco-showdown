@@ -1,4 +1,5 @@
 import { isDir, type Dir } from '../game/types.ts';
+import type { SelfState } from '../game/predict.ts';
 import type { Snapshot } from '../game/snapshot.ts';
 import { sanitizeProfile, type LobbyPlayer, type Profile } from './protocol.ts';
 
@@ -12,11 +13,22 @@ import { sanitizeProfile, type LobbyPlayer, type Profile } from './protocol.ts';
  */
 export const GAME_PROTOCOL_VERSION = 1;
 
+/** The player's direction from simulation tick `tick` on. `seq` counts up per connection. */
+export interface InputChange {
+  seq: number;
+  tick: number;
+  dir: Dir | null;
+}
+const MAX_CHANGES = 32;
+
 export type PlayerMsg =
   /** First message on a connection. Without `code` a new room is created. */
   | { t: 'hello'; v: number; profile: Profile; code?: string }
   | { t: 'profile'; profile: Profile }
-  | { t: 'input'; dir: Dir | null }
+  /** Unreliable, so it repeats every change of match `m` the server hasn't confirmed yet. */
+  | { t: 'input'; m: number; changes: InputChange[] }
+  /** Unreliable; measures the round trip. */
+  | { t: 'ping'; at: number }
   /** Owner only. */
   | { t: 'start'; highScore: number }
   /** Owner only: close the finished match and go back to the lobby. */
@@ -31,7 +43,9 @@ export type ServerMsg =
   /** `m` numbers the matches of a room, so stragglers of an old match can be told apart. */
   | { t: 'start'; m: number }
   | { t: 'reset'; m: number }
-  | { t: 'snap'; m: number; s: Snapshot };
+  /** `ack`: last input change received. `you`: the player's own character, if they can steer it. */
+  | { t: 'snap'; m: number; ack: number; you: SelfState | null; s: Snapshot }
+  | { t: 'pong'; at: number };
 
 const MAX_HIGH_SCORE = 1e8;
 
@@ -50,7 +64,10 @@ export function parsePlayerMsg(raw: unknown): PlayerMsg | null {
     case 'profile':
       return m.profile && typeof m.profile === 'object' ? { t: 'profile', profile: sanitizeProfile(m.profile) } : null;
     case 'input':
-      return m.dir === null || isDir(m.dir) ? { t: 'input', dir: m.dir } : null;
+      if (!Number.isInteger(m.m) || !Array.isArray(m.changes) || m.changes.length > MAX_CHANGES) return null;
+      return m.changes.every(isInputChange) ? { t: 'input', m: m.m as number, changes: m.changes } : null;
+    case 'ping':
+      return typeof m.at === 'number' ? { t: 'ping', at: m.at } : null;
     case 'start': {
       const hs = typeof m.highScore === 'number' && Number.isFinite(m.highScore) ? m.highScore : 0;
       return { t: 'start', highScore: Math.min(MAX_HIGH_SCORE, Math.max(0, Math.floor(hs))) };
@@ -62,6 +79,12 @@ export function parsePlayerMsg(raw: unknown): PlayerMsg | null {
     default:
       return null;
   }
+}
+
+function isInputChange(raw: unknown): raw is InputChange {
+  if (!raw || typeof raw !== 'object') return false;
+  const c = raw as Record<string, unknown>;
+  return Number.isSafeInteger(c.seq) && Number.isSafeInteger(c.tick) && (c.dir === null || isDir(c.dir));
 }
 
 /** The server is trusted more than players are, but its messages are still shape-checked. */
@@ -80,6 +103,8 @@ export function parseServerMsg(raw: unknown): ServerMsg | null {
       return typeof m.m === 'number' ? (m as ServerMsg) : null;
     case 'snap':
       return typeof m.m === 'number' && m.s && typeof (m.s as Snapshot).tick === 'number' ? (m as ServerMsg) : null;
+    case 'pong':
+      return typeof m.at === 'number' ? (m as ServerMsg) : null;
     default:
       return null;
   }

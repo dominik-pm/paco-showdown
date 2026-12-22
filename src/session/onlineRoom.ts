@@ -3,7 +3,7 @@ import type { Dir } from '../game/types.ts';
 import type { GameLink } from '../net/gameLink.ts';
 import { GAME_PROTOCOL_VERSION, parseServerMsg, type PlayerMsg } from '../net/gameProtocol.ts';
 import type { LobbyPlayer, Profile } from '../net/protocol.ts';
-import { interpolate } from './interpolate.ts';
+import { MatchView } from './matchView.ts';
 import type { GameSession } from './types.ts';
 
 /**
@@ -24,10 +24,7 @@ export class OnlineRoom implements GameSession {
   onReset: () => void = () => {};
   private readonly link: GameLink;
   private profile: Profile;
-  private prev: Snapshot | null = null;
-  private last: Snapshot | null = null;
-  private since = 0;
-  private lastDir: Dir | null = null;
+  private match: MatchView | null = null;
   /** Current match number, and the last one that was closed by a reset. */
   private matchNo = 0;
   private endedNo = 0;
@@ -61,7 +58,7 @@ export class OnlineRoom implements GameSession {
   }
 
   get over(): boolean {
-    return this.last?.phase === 'gameOver' && this.last.phaseLeft <= 0;
+    return !!this.match?.over;
   }
 
   // ---------------------------------------------------------------- owner actions
@@ -83,9 +80,7 @@ export class OnlineRoom implements GameSession {
   }
 
   setInput(dir: Dir | null): void {
-    if (dir === this.lastDir) return;
-    this.lastDir = dir;
-    this.send({ t: 'input', dir });
+    this.match?.setInput(dir);
   }
 
   dispose(): void {
@@ -98,12 +93,13 @@ export class OnlineRoom implements GameSession {
 
   // ---------------------------------------------------------------- game loop
 
-  update(dt: number): void {
-    this.since += dt;
+  /** Uses real time instead of the frame's dt, because the server's clock doesn't pause either. */
+  update(): void {
+    this.match?.update(performance.now());
   }
 
   view(): Snapshot | null {
-    return this.last && interpolate(this.prev, this.last, this.since);
+    return this.match?.view() ?? null;
   }
 
   // ---------------------------------------------------------------- internals
@@ -143,7 +139,7 @@ export class OnlineRoom implements GameSession {
       case 'reset':
         this.endedNo = m.m;
         this.started = false;
-        this.prev = this.last = null;
+        this.match = null;
         // Send whatever look was picked while the podium was showing.
         this.send({ t: 'profile', profile: this.profile });
         this.onReset();
@@ -152,10 +148,10 @@ export class OnlineRoom implements GameSession {
         // Snapshots may overtake `start` or arrive after `reset`.
         if (m.m < this.matchNo || m.m <= this.endedNo) return;
         this.beginMatch(m.m);
-        if (this.last && m.s.tick <= this.last.tick) return;
-        this.prev = this.last;
-        this.last = m.s;
-        this.since = 0;
+        this.match!.onSnapshot(m.s, m.you, m.ack, performance.now());
+        break;
+      case 'pong':
+        this.match?.onPong(m.at, performance.now());
         break;
       case 'end':
         this.close(m.reason);
@@ -166,8 +162,7 @@ export class OnlineRoom implements GameSession {
   private beginMatch(no: number): void {
     if (no <= this.matchNo) return;
     this.matchNo = no;
-    this.prev = this.last = null;
-    this.lastDir = null;
+    this.match = new MatchView(this.myId, no, (msg) => this.link.sendFast(msg));
     this.started = true;
     this.onStart();
   }

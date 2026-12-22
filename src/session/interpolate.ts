@@ -1,11 +1,13 @@
-import { SIM_HZ } from '../config.ts';
 import type { Snapshot } from '../game/snapshot.ts';
 
-/** State between snapshots `a` and `b`, `since` seconds after `a`. Only positions are blended. */
-export function interpolate(a: Snapshot | null, b: Snapshot, since: number): Snapshot {
-  if (!a || a.mapIndex !== b.mapIndex || a.level !== b.level || a.paco.playerId !== b.paco.playerId) return b;
-  const interval = Math.max(1, b.tick - a.tick) / SIM_HZ;
-  const t = Math.min(1, since / interval);
+/** True when both snapshots show the same maze with the same Paco (so positions can be blended). */
+export function sameScene(a: Snapshot, b: Snapshot): boolean {
+  return a.mapIndex === b.mapIndex && a.level === b.level && a.paco.playerId === b.paco.playerId;
+}
+
+/** State between snapshots `a` (t = 0) and `b` (t = 1). Only positions are blended. */
+export function interpolate(a: Snapshot | null, b: Snapshot, t: number): Snapshot {
+  if (!a || t >= 1 || !sameScene(a, b)) return b;
   // A jump of more than 2 tiles is a tunnel or a respawn, not a movement.
   const lerp = (p: number, q: number) => (Math.abs(q - p) > 2 ? q : p + (q - p) * t);
   return {

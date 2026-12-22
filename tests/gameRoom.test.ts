@@ -78,10 +78,56 @@ describe('game server room', () => {
   it('applies the inputs of every player on the server', () => {
     const { room, seats, run } = setup(['ANA', 'BOB']);
     room.message(seats[0]!, { t: 'start', highScore: 0 });
-    room.message(seats[0]!, { t: 'input', dir: 'right' });
+    room.message(seats[0]!, { t: 'input', m: 1, changes: [{ seq: 1, tick: 1, dir: 'right' }] });
     run(8);
     expect(room.match!.phase).toBe('playing');
     expect(room.match!.snapshot().paco.dir).not.toBe('left');
+  });
+
+  it('applies an input exactly on its tick, once, and confirms it', () => {
+    const { room, conns, seats, run } = setup(['ANA', 'BOB']);
+    room.message(seats[0]!, { t: 'start', highScore: 0 });
+    const applied: [number, string | null][] = [];
+    const set = room.match!.setInput.bind(room.match);
+    room.match!.setInput = (id, dir) => {
+      applied.push([room.match!.tick + 1, dir]);
+      set(id, dir);
+    };
+    const changes = [
+      { seq: 1, tick: 20, dir: 'up' as const },
+      { seq: 2, tick: 25, dir: 'left' as const },
+    ];
+    room.message(seats[1]!, { t: 'input', m: 1, changes });
+    room.message(seats[1]!, { t: 'input', m: 1, changes }); // repeated until confirmed
+    room.message(seats[1]!, { t: 'input', m: 0, changes: [{ seq: 9, tick: 1, dir: 'down' }] }); // old match
+    run(1);
+    expect(applied).toEqual([
+      [20, 'up'],
+      [25, 'left'],
+    ]);
+    expect(conns[1]!.fast.at(-1)!.ack).toBe(2);
+    expect(conns[0]!.fast.at(-1)!.ack).toBe(0);
+    // Late: applied on the next tick. Absurdly early: limited.
+    const now = room.match!.tick;
+    room.message(seats[1]!, { t: 'input', m: 1, changes: [{ seq: 3, tick: 1, dir: 'down' }] });
+    room.message(seats[1]!, { t: 'input', m: 1, changes: [{ seq: 4, tick: 1e9, dir: 'up' }] });
+    run(1.1);
+    expect(applied.slice(2)).toEqual([
+      [now + 1, 'down'],
+      [now + 60, 'up'],
+    ]);
+  });
+
+  it('gives each player the exact state of their own character only', () => {
+    const { room, conns, seats, run } = setup(['ANA', 'BOB']);
+    room.message(seats[0]!, { t: 'start', highScore: 0 });
+    run(1);
+    expect(conns[0]!.fast.at(-1)!.you).toBeNull(); // role reveal: nobody can move
+    run(9);
+    expect(room.match!.phase).toBe('playing');
+    expect(conns[0]!.fast.at(-1)!.you).toMatchObject({ slot: -1 });
+    expect(conns[1]!.fast.at(-1)!.you).toMatchObject({ slot: 0 });
+    expect(conns[1]!.fast.at(-1)!.s).toEqual(conns[0]!.fast.at(-1)!.s);
   });
 
   it('keeps the match going when the owner leaves', () => {
@@ -121,7 +167,7 @@ describe('game server room', () => {
 
 describe('game protocol', () => {
   it('rejects junk and sanitises what players send', () => {
-    for (const junk of [null, 1, {}, { t: 'nope' }, { t: 'input', dir: 'sideways' }, { t: 'hello' }, { t: 'profile' }])
+    for (const junk of [null, 1, {}, { t: 'nope' }, { t: 'input', m: 1, changes: [{ seq: 1, tick: 2, dir: 'sideways' }] }, { t: 'input', m: 1, changes: Array(33).fill({ seq: 1, tick: 2, dir: 'up' }) }, { t: 'hello' }, { t: 'profile' }])
       expect(parsePlayerMsg(junk)).toBeNull();
     expect(parsePlayerMsg({ t: 'start', highScore: 'x' })).toEqual({ t: 'start', highScore: 0 });
     expect(parsePlayerMsg({ t: 'start', highScore: 1e99 })).toEqual({ t: 'start', highScore: 1e8 });

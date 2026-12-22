@@ -7,6 +7,8 @@ export interface GameLink {
   readonly via: 'rtc' | 'ws';
   /** Reliable and ordered. */
   send(msg: PlayerMsg): void;
+  /** May be lost or reordered, but never waits for anything else. */
+  sendFast(msg: PlayerMsg): void;
   onMessage: (raw: unknown) => void;
   /** Called once when the connection is lost (not after close()). */
   onLost: () => void;
@@ -57,11 +59,8 @@ export async function connectGame(url: string = gameServerUrl()): Promise<GameLi
   };
   const link: GameLink = {
     via: rtc ? 'rtc' : 'ws',
-    send: (msg) => {
-      const json = JSON.stringify(msg);
-      if (rtc) rtc.ctl.readyState === 'open' && rtc.ctl.send(json);
-      else if (ws.readyState === WebSocket.OPEN) ws.send(json);
-    },
+    send: (msg) => post(rtc ? rtc.ctl : ws, msg),
+    sendFast: (msg) => post(rtc ? rtc.fast : ws, msg),
     onMessage: () => {},
     onLost: () => {},
     close: finish,
@@ -75,6 +74,10 @@ export async function connectGame(url: string = gameServerUrl()): Promise<GameLi
   } else ws.onmessage = receive;
   ws.onclose = lost;
   return link;
+}
+
+function post(to: WebSocket | RTCDataChannel, msg: PlayerMsg): void {
+  if (to.readyState === 'open' || to.readyState === WebSocket.OPEN) to.send(JSON.stringify(msg));
 }
 
 interface Rtc {

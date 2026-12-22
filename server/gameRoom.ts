@@ -1,6 +1,7 @@
-import { MAX_PLAYERS, SIM_DT, SIM_HZ, SNAPSHOT_HZ } from '../src/config.ts';
+import { MAX_PLAYERS, NETCODE, SIM_DT, SIM_HZ, SNAPSHOT_HZ } from '../src/config.ts';
 import { Match } from '../src/game/match.ts';
-import type { PlayerMsg, ServerMsg } from '../src/net/gameProtocol.ts';
+import { captureSelf } from '../src/game/predict.ts';
+import type { InputChange, PlayerMsg, ServerMsg } from '../src/net/gameProtocol.ts';
 import type { LobbyPlayer, Profile } from '../src/net/protocol.ts';
 
 /** One player's connection, whatever carries it. Messages are JSON strings. */
@@ -17,6 +18,10 @@ export interface Seat {
   readonly id: string;
   profile: Profile;
   conn: PlayerConn | null;
+  /** Input changes waiting for their tick, oldest first. */
+  inputs: InputChange[];
+  /** Highest input `seq` received. */
+  ack: number;
 }
 
 const TICKS_PER_SNAPSHOT = Math.round(SIM_HZ / SNAPSHOT_HZ);
@@ -56,7 +61,7 @@ export class GameRoom {
   join(conn: PlayerConn, profile: Profile): Seat | string {
     if (this.match) return 'Game already started';
     if (this.seats.length >= MAX_PLAYERS) return 'Room is full';
-    const seat: Seat = { id: `p${this.nextId++}`, profile, conn };
+    const seat: Seat = { id: `p${this.nextId++}`, profile, conn, inputs: [], ack: 0 };
     this.seats.push(seat);
     if (!this.ownerId) this.ownerId = seat.id;
     this.sendTo(seat, { t: 'welcome', id: seat.id, code: this.code });
@@ -72,7 +77,10 @@ export class GameRoom {
         this.lobbyChanged();
         break;
       case 'input':
-        this.match?.setInput(seat.id, msg.dir);
+        if (this.match && msg.m === this.matchNo) this.queueInputs(seat, msg.changes);
+        break;
+      case 'ping':
+        seat.conn?.sendFast(JSON.stringify({ t: 'pong', at: msg.at } satisfies ServerMsg));
         break;
       case 'start':
         if (seat.id === this.ownerId) this.start(msg.highScore);
@@ -110,6 +118,7 @@ export class GameRoom {
     this.acc += elapsed / 1000;
     while (this.acc >= SIM_DT && !match.finished) {
       this.acc -= SIM_DT;
+      for (const s of this.seats) this.applyInputs(s, match);
       match.step(SIM_DT);
     }
     if (match.finished && !this.sentFinal) {
@@ -123,6 +132,20 @@ export class GameRoom {
 
   // ---------------------------------------------------------------- internals
 
+  private queueInputs(seat: Seat, changes: InputChange[]): void {
+    const latest = this.match!.tick + NETCODE.maxInputLead;
+    for (const c of changes) {
+      if (c.seq <= seat.ack) continue; // a repeat
+      seat.ack = c.seq;
+      seat.inputs.push({ ...c, tick: Math.min(c.tick, latest) });
+    }
+  }
+
+  /** Applies what is due on the coming tick. Inputs that arrive late count from now on. */
+  private applyInputs(seat: Seat, match: Match): void {
+    while (seat.inputs.length && seat.inputs[0]!.tick <= match.tick + 1) match.setInput(seat.id, seat.inputs.shift()!.dir);
+  }
+
   private start(highScore: number): void {
     if (this.match) return;
     this.match = new Match(
@@ -134,6 +157,7 @@ export class GameRoom {
     this.acc = 0;
     this.sentTick = 0;
     this.sentFinal = false;
+    for (const s of this.seats) s.inputs = [];
     this.broadcast({ t: 'start', m: this.matchNo });
     this.sendSnapshot(true);
   }
@@ -154,8 +178,11 @@ export class GameRoom {
   private sendSnapshot(reliable: boolean): void {
     const match = this.match!;
     this.sentTick = match.tick;
-    const json = JSON.stringify({ t: 'snap', m: this.matchNo, s: match.snapshot() } satisfies ServerMsg);
+    // The big part is the same for everybody, so it is only serialised once.
+    const shared = JSON.stringify(match.snapshot());
     for (const s of this.seats) {
+      const own = { t: 'snap', m: this.matchNo, ack: s.ack, you: captureSelf(match, s.id) } satisfies Partial<ServerMsg>;
+      const json = `${JSON.stringify(own).slice(0, -1)},"s":${shared}}`;
       if (reliable) s.conn?.send(json);
       else s.conn?.sendFast(json);
     }

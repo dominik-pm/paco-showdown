@@ -2,7 +2,7 @@
  * WebRTC between a player and the game server. The WebSocket carries the handshake below;
  * then two data channels take over, so a lost snapshot never holds up anything else:
  *   ctl   reliable and ordered: hello, lobby, start, results
- *   fast  unordered, never resent: snapshots
+ *   fast  unordered, never resent: snapshots, inputs, pings
  */
 export const CTL_CHANNEL = 'ctl';
 export const FAST_CHANNEL = 'fast';

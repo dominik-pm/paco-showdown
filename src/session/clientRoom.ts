@@ -1,3 +1,4 @@
+import { SIM_HZ } from '../config.ts';
 import type { Snapshot } from '../game/snapshot.ts';
 import type { Dir } from '../game/types.ts';
 import type { ClientTransport } from '../net/transport.ts';
@@ -102,7 +103,9 @@ export class ClientRoom implements GameSession {
   }
 
   view(): Snapshot | null {
-    return this.last && interpolate(this.prev, this.last, this.since);
+    if (!this.last) return null;
+    const interval = Math.max(1, this.last.tick - (this.prev?.tick ?? 0)) / SIM_HZ;
+    return interpolate(this.prev, this.last, this.since / interval);
   }
 
   /** Changes nickname/skins while still in the lobby. */
