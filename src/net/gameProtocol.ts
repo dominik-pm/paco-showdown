@@ -22,8 +22,11 @@ export interface InputChange {
 const MAX_CHANGES = 32;
 
 export type PlayerMsg =
-  /** First message on a connection. Without `code` a new room is created. */
-  | { t: 'hello'; v: number; profile: Profile; code?: string }
+  /**
+   * First message on a connection. Without `code` a new room is created. With the `token`
+   * of an earlier `welcome` the player gets their old place back.
+   */
+  | { t: 'hello'; v: number; profile: Profile; code?: string; token?: string }
   | { t: 'profile'; profile: Profile }
   /** Unreliable, so it repeats every change of match `m` the server hasn't confirmed yet. */
   | { t: 'input'; m: number; changes: InputChange[] }
@@ -36,7 +39,8 @@ export type PlayerMsg =
   | { t: 'leave' };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; code: string }
+  /** `m`: the match running in the room, 0 = none. `token` is a secret, see `hello`. */
+  | { t: 'welcome'; id: string; code: string; token: string; m: number }
   /** The connection is refused or over for good; the server closes it. */
   | { t: 'end'; reason: string }
   | { t: 'lobby'; players: LobbyPlayer[] }
@@ -60,6 +64,7 @@ export function parsePlayerMsg(raw: unknown): PlayerMsg | null {
         v: m.v,
         profile: sanitizeProfile(m.profile),
         ...(typeof m.code === 'string' ? { code: m.code.toUpperCase().slice(0, 8) } : {}),
+        ...(typeof m.token === 'string' ? { token: m.token.slice(0, 64) } : {}),
       };
     case 'profile':
       return m.profile && typeof m.profile === 'object' ? { t: 'profile', profile: sanitizeProfile(m.profile) } : null;
@@ -93,7 +98,7 @@ export function parseServerMsg(raw: unknown): ServerMsg | null {
   const m = raw as Record<string, unknown>;
   switch (m.t) {
     case 'welcome':
-      return typeof m.id === 'string' && typeof m.code === 'string' ? (m as ServerMsg) : null;
+      return typeof m.id === 'string' && typeof m.code === 'string' && typeof m.token === 'string' && typeof m.m === 'number' ? (m as ServerMsg) : null;
     case 'end':
       return typeof m.reason === 'string' ? (m as ServerMsg) : null;
     case 'lobby':

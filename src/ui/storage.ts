@@ -45,3 +45,24 @@ export function loadNetKind(): NetKind {
 export function saveNetKind(k: NetKind): void {
   localStorage.setItem(NET, k);
 }
+
+/** Our place in a game server room, so that a page reload can take it again (this tab only). */
+export interface SavedSeat {
+  code: string;
+  token: string;
+}
+const SEAT = 'paco.seat';
+
+export function loadSeat(): SavedSeat | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(SEAT) ?? 'null') as Partial<SavedSeat> | null;
+    return typeof v?.code === 'string' && typeof v.token === 'string' ? { code: v.code, token: v.token } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSeat(seat: SavedSeat | null): void {
+  if (seat) sessionStorage.setItem(SEAT, JSON.stringify({ code: seat.code, token: seat.token }));
+  else sessionStorage.removeItem(SEAT);
+}

@@ -165,6 +165,66 @@ describe('game server room', () => {
   });
 });
 
+describe('losing the connection', () => {
+  const lose = (room: GameRoom, seat: Seat) => room.lost(seat, seat.conn!);
+
+  it('keeps a short dropout invisible to the match', () => {
+    const { room, conns, seats, run } = setup(['ANA', 'BOB']);
+    room.message(seats[0]!, { t: 'start', highScore: 0 });
+    run(1);
+    lose(room, seats[0]!);
+    run(2);
+    const back = new FakeConn();
+    expect(room.resume(back, conns[0]!.last('welcome').token)).toBe(seats[0]!);
+    expect(back.last('welcome')).toMatchObject({ id: seats[0]!.id, m: 1 });
+    expect(back.last('snap').s.players.every((p: { connected: boolean }) => p.connected)).toBe(true);
+    expect(room.match!.pacoId).toBe(seats[0]!.id);
+    expect(room.ownerId).toBe(seats[0]!.id);
+  });
+
+  it('lets an AI step in after a while and gives the player a ghost when they return', () => {
+    const { room, conns, seats, run } = setup(['ANA', 'BOB', 'CY']);
+    room.message(seats[0]!, { t: 'start', highScore: 0 });
+    run(1);
+    lose(room, seats[0]!);
+    run(4);
+    expect(room.match!.player(seats[0]!.id)!.connected).toBe(false);
+    expect(room.match!.pacoId).toBe(seats[1]!.id);
+    expect(room.ownerId).toBe(seats[1]!.id);
+    room.resume(new FakeConn(), conns[0]!.last('welcome').token);
+    expect(room.match!.ghostOwners.slice(0, 3)).toEqual([seats[2]!.id, seats[0]!.id, null]);
+    expect(room.ownerId).toBe(seats[1]!.id);
+  });
+
+  it('pauses while nobody is connected and closes the room in the end', () => {
+    const { room, seats, run } = setup(['ANA']);
+    room.message(seats[0]!, { t: 'start', highScore: 0 });
+    run(1);
+    lose(room, seats[0]!);
+    const tick = room.match!.tick;
+    run(60);
+    expect(room.match!.tick).toBe(tick);
+    expect(room.empty).toBe(false);
+    run(65);
+    expect(room.empty).toBe(true);
+  });
+
+  it('a second window takes over; the first one is told and can do no harm', () => {
+    const { room, conns, seats, run } = setup(['ANA', 'BOB']);
+    const second = new FakeConn();
+    room.resume(second, conns[0]!.last('welcome').token);
+    expect(conns[0]!.last('end').reason).toContain('another window');
+    expect(conns[0]!.closed).toBe(true);
+    room.lost(seats[0]!, conns[0]!);
+    expect(seats[0]!.conn).toBe(second);
+    expect(room.resume(new FakeConn(), 'wrong')).toBeNull();
+    lose(room, seats[0]!);
+    run(1);
+    room.message(seats[1]!, { t: 'start', highScore: 0 }); // not the owner
+    expect(room.match).toBeNull();
+  });
+});
+
 describe('game protocol', () => {
   it('rejects junk and sanitises what players send', () => {
     for (const junk of [null, 1, {}, { t: 'nope' }, { t: 'input', m: 1, changes: [{ seq: 1, tick: 2, dir: 'sideways' }] }, { t: 'input', m: 1, changes: Array(33).fill({ seq: 1, tick: 2, dir: 'up' }) }, { t: 'hello' }, { t: 'profile' }])

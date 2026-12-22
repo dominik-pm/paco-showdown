@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { startGameServer, type GameServerHandle } from '../server/gameServer.ts';
-import { connectGame } from '../src/net/gameLink.ts';
+import { connectGame, type GameLink } from '../src/net/gameLink.ts';
 import { sanitizeProfile } from '../src/net/protocol.ts';
 import { OnlineRoom } from '../src/session/onlineRoom.ts';
 
@@ -17,14 +17,20 @@ afterEach(async () => {
   for (const f of cleanups.splice(0).reverse()) await f();
 });
 
-async function serve(): Promise<{ server: GameServerHandle; enter: (nick: string, code?: string) => Promise<OnlineRoom> }> {
+async function serve(): Promise<{ server: GameServerHandle; links: GameLink[]; enter: (nick: string, code?: string, token?: string) => Promise<OnlineRoom> }> {
   const server = await startGameServer({ port: 0, host: '127.0.0.1' });
   cleanups.push(() => server.close());
-  const connect = () => connectGame(`ws://127.0.0.1:${server.port}`);
+  const links: GameLink[] = [];
+  const connect = async () => {
+    const link = await connectGame(`ws://127.0.0.1:${server.port}`);
+    links.push(link);
+    return link;
+  };
   return {
     server,
-    enter: async (nick, code) => {
-      const room = await OnlineRoom.enter(connect, sanitizeProfile({ nick }), code);
+    links,
+    enter: async (nick, code, token) => {
+      const room = await OnlineRoom.enter(connect, sanitizeProfile({ nick }), code, token);
       cleanups.push(() => room.dispose());
       return room;
     },
@@ -73,6 +79,62 @@ describe('multiplayer on the game server', () => {
     expect(bob.closed).toBe(false);
     bob.dispose();
     await until(() => server.rooms.size === 0);
+  });
+
+  it('gets back into a running match after the connection breaks', async () => {
+    const { server, links, enter } = await serve();
+    const ana = await enter('ANA');
+    const bob = await enter('BOB', ana.code);
+    ana.start(0);
+    await until(() => !!bob.view());
+    const events: string[] = [];
+    bob.onReconnecting = () => events.push('lost');
+    bob.onReconnected = () => events.push('back');
+    bob.onStart = () => events.push('start');
+    bob.setInput('left');
+    bob.update();
+    // Cut the connection the hard way, as if the network was gone.
+    links[1]!.close();
+    links[1]!.onLost();
+    await until(() => events.includes('back'));
+    expect(events).toEqual(['lost', 'back']); // same match, no restart
+    const tick = bob.view()!.tick;
+    await until(() => {
+      bob.setInput('up');
+      bob.update();
+      return bob.view()!.tick > tick + 10;
+    });
+    const match = server.rooms.get(ana.code)!.match! as unknown as { inputs: Map<string, string>; players: { connected: boolean }[] };
+    await until(() => (bob.update(), match.inputs.get(bob.myId) === 'up'));
+    expect(match.players.every((p) => p.connected)).toBe(true);
+  });
+
+  it('a reloaded page takes its place again', async () => {
+    const { enter } = await serve();
+    const ana = await enter('ANA');
+    const bob = await enter('BOB', ana.code);
+    ana.start(0);
+    await until(() => !!bob.view());
+    let reason = '';
+    bob.onClosed = (r) => (reason = r);
+    const again = await enter('BOB', ana.code, bob.token);
+    await until(() => !!again.view());
+    expect(again.myId).toBe(bob.myId);
+    await until(() => bob.closed);
+    expect(reason).toContain('another window');
+    await expect(enter('CY', ana.code, 'wrong')).rejects.toThrow('Game already started');
+  });
+
+  it('gives up when the room no longer exists', async () => {
+    const { server, links, enter } = await serve();
+    const ana = await enter('ANA');
+    let reason = '';
+    ana.onClosed = (r) => (reason = r);
+    (server.rooms as Map<string, unknown>).clear();
+    links[0]!.close();
+    links[0]!.onLost();
+    await until(() => ana.closed);
+    expect(reason).toBe('Room not found');
   });
 
   it('refuses unknown rooms and unreachable servers with readable errors', async () => {

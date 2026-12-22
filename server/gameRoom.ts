@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { MAX_PLAYERS, NETCODE, SIM_DT, SIM_HZ, SNAPSHOT_HZ } from '../src/config.ts';
 import { Match } from '../src/game/match.ts';
 import { captureSelf } from '../src/game/predict.ts';
@@ -16,8 +17,15 @@ export interface PlayerConn {
 /** A player's place in the room. */
 export interface Seat {
   readonly id: string;
+  /** Secret that lets the player take this place again after losing the connection. */
+  readonly token: string;
   profile: Profile;
+  /** Null while the connection is lost. */
   conn: PlayerConn | null;
+  /** Server time (ms) when the connection was lost. */
+  lostAt: number;
+  /** Away for so long that the match goes on without them. */
+  out: boolean;
   /** Input changes waiting for their tick, oldest first. */
   inputs: InputChange[];
   /** Highest input `seq` received. */
@@ -33,6 +41,9 @@ const MAX_CATCH_UP_MS = 250;
  * No player's browser decides anything. The owner (first player, shown as HOST) may
  * start the match and bring the room back to the lobby; if they leave, the next player
  * becomes the owner and the game goes on.
+ *
+ * A player whose connection breaks keeps their place: they have a few seconds before an AI
+ * steps in, and can take over again any time during the match.
  */
 export class GameRoom {
   readonly code: string;
@@ -61,12 +72,43 @@ export class GameRoom {
   join(conn: PlayerConn, profile: Profile): Seat | string {
     if (this.match) return 'Game already started';
     if (this.seats.length >= MAX_PLAYERS) return 'Room is full';
-    const seat: Seat = { id: `p${this.nextId++}`, profile, conn, inputs: [], ack: 0 };
+    const token = randomBytes(16).toString('base64url');
+    const seat: Seat = { id: `p${this.nextId++}`, token, profile, conn, lostAt: 0, out: false, inputs: [], ack: 0 };
     this.seats.push(seat);
     if (!this.ownerId) this.ownerId = seat.id;
-    this.sendTo(seat, { t: 'welcome', id: seat.id, code: this.code });
+    this.welcome(seat);
     this.lobbyChanged();
     return seat;
+  }
+
+  /** Gives a returning player their place back, or returns null if it no longer exists. */
+  resume(conn: PlayerConn, token: string): Seat | null {
+    const seat = this.seats.find((s) => s.token === token);
+    if (!seat) return null;
+    const old = seat.conn;
+    seat.conn = conn;
+    seat.inputs = [];
+    seat.ack = 0;
+    if (old) {
+      old.send(JSON.stringify({ t: 'end', reason: 'Continued in another window' } satisfies ServerMsg));
+      old.close();
+    }
+    if (seat.out) this.match?.reconnect(seat.id);
+    seat.out = false;
+    this.welcome(seat);
+    this.lobbyChanged();
+    if (this.match) {
+      seat.conn.send(JSON.stringify({ t: 'start', m: this.matchNo } satisfies ServerMsg));
+      this.sendSnapshot(true, [seat]);
+    }
+    return seat;
+  }
+
+  /** The connection broke without a goodbye. */
+  lost(seat: Seat, conn: PlayerConn): void {
+    if (seat.conn !== conn) return; // already back on another connection
+    seat.conn = null;
+    seat.lostAt = this.lastNow;
   }
 
   message(seat: Seat, msg: PlayerMsg): void {
@@ -104,7 +146,7 @@ export class GameRoom {
     const conn = seat.conn;
     seat.conn = null;
     this.match?.disconnect(seat.id);
-    if (seat.id === this.ownerId) this.ownerId = this.seats[0]?.id ?? '';
+    if (seat.id === this.ownerId) this.passOwnership();
     this.lobbyChanged();
     conn?.close();
   }
@@ -113,8 +155,11 @@ export class GameRoom {
   advance(now: number): void {
     const elapsed = Math.min(MAX_CATCH_UP_MS, now - this.lastNow);
     this.lastNow = now;
+    this.checkLost(now);
     const match = this.match;
     if (!match || match.finished) return;
+    // Nobody is connected: wait for someone to come back.
+    if (this.seats.every((s) => !s.conn)) return;
     this.acc += elapsed / 1000;
     while (this.acc >= SIM_DT && !match.finished) {
       this.acc -= SIM_DT;
@@ -132,6 +177,33 @@ export class GameRoom {
 
   // ---------------------------------------------------------------- internals
 
+  private checkLost(now: number): void {
+    const away = (s: Seat, sec: number) => !s.conn && now - s.lostAt > sec * 1000;
+    const nobody = this.seats.every((s) => !s.conn);
+    const playing = !!this.match && !this.match.finished;
+    for (const s of [...this.seats]) {
+      if (playing && !nobody) {
+        if (s.out || !away(s, NETCODE.dropGrace)) continue;
+        s.out = true;
+        this.match!.disconnect(s.id);
+        if (s.id === this.ownerId) {
+          this.passOwnership();
+          this.lobbyChanged();
+        }
+      } else if (away(s, NETCODE.seatGrace)) this.leave(s);
+    }
+  }
+
+  /** Players who are away right now don't take part in what comes next. */
+  private dropAbsent(): void {
+    const present = this.seats.filter((s) => s.conn);
+    this.seats.splice(0, this.seats.length, ...present);
+  }
+
+  private passOwnership(): void {
+    this.ownerId = (this.seats.find((s) => s.conn && s.id !== this.ownerId) ?? this.seats[0])?.id ?? '';
+  }
+
   private queueInputs(seat: Seat, changes: InputChange[]): void {
     const latest = this.match!.tick + NETCODE.maxInputLead;
     for (const c of changes) {
@@ -148,6 +220,8 @@ export class GameRoom {
 
   private start(highScore: number): void {
     if (this.match) return;
+    this.dropAbsent();
+    this.lobbyChanged();
     this.match = new Match(
       'multi',
       this.seats.map((s) => ({ id: s.id, ...s.profile })),
@@ -166,6 +240,7 @@ export class GameRoom {
   private backToLobby(): void {
     if (!this.match?.finished) return;
     this.match = null;
+    this.dropAbsent();
     this.broadcast({ t: 'reset', m: this.matchNo });
     this.lobbyChanged();
   }
@@ -175,12 +250,12 @@ export class GameRoom {
     this.broadcast({ t: 'lobby', players });
   }
 
-  private sendSnapshot(reliable: boolean): void {
+  private sendSnapshot(reliable: boolean, to: Seat[] = this.seats): void {
     const match = this.match!;
     this.sentTick = match.tick;
     // The big part is the same for everybody, so it is only serialised once.
     const shared = JSON.stringify(match.snapshot());
-    for (const s of this.seats) {
+    for (const s of to) {
       const own = { t: 'snap', m: this.matchNo, ack: s.ack, you: captureSelf(match, s.id) } satisfies Partial<ServerMsg>;
       const json = `${JSON.stringify(own).slice(0, -1)},"s":${shared}}`;
       if (reliable) s.conn?.send(json);
@@ -193,7 +268,8 @@ export class GameRoom {
     for (const s of this.seats) s.conn?.send(json);
   }
 
-  private sendTo(seat: Seat, msg: ServerMsg): void {
-    seat.conn?.send(JSON.stringify(msg));
+  private welcome(seat: Seat): void {
+    const m = this.match ? this.matchNo : 0;
+    seat.conn?.send(JSON.stringify({ t: 'welcome', id: seat.id, code: this.code, token: seat.token, m } satisfies ServerMsg));
   }
 }

@@ -20,7 +20,8 @@ const PING_MS = 250;
  *    from the server's state; if they disagreed, the character glides to the right spot.
  */
 export class MatchView {
-  readonly clock = new ServerClock();
+  clock = new ServerClock();
+  private clockStale = false;
   private readonly myId: string;
   private readonly matchNo: number;
   private readonly sendFast: (msg: PlayerMsg) => void;
@@ -73,6 +74,8 @@ export class MatchView {
   // ---------------------------------------------------------------- network
 
   onSnapshot(s: Snapshot, you: SelfState | null, ack: number, now: number): void {
+    if (this.clockStale) this.clock = new ServerClock();
+    this.clockStale = false;
     this.ack = Math.max(this.ack, ack);
     this.clock.onSnapshot(s.tick, now);
     if (this.newest && s.tick <= this.newest.tick) {
@@ -88,6 +91,14 @@ export class MatchView {
 
   onPong(at: number, now: number): void {
     this.clock.onRtt(now - at);
+  }
+
+  /** The match goes on over a new connection: inputs are counted from 1 again. */
+  resync(): void {
+    this.clockStale = true;
+    this.ack = this.seq = 0;
+    this.changes = [];
+    this.dir = null; // the next setInput() sends the current direction again
   }
 
   /** Persistent until changed. Takes effect on the next predicted tick. */

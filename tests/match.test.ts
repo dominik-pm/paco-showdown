@@ -232,3 +232,30 @@ describe('Match – Paco-Monster heart', () => {
     expect(m.player('b')!.lives).toBe(LIVES_MULTI);
   });
 });
+
+describe('reconnecting to a multiplayer match', () => {
+  const setup = (id: string) => ({ id, nick: id.toUpperCase(), pacSkin: 'classic', ghostSkin: 'blaze' });
+
+  it('a returning ghost player takes over an AI ghost and nobody else changes ghosts', () => {
+    const m = new Match('multi', ['a', 'b', 'c'].map(setup), { seed: 3 });
+    expect(m.ghostOwners).toEqual(['b', 'c', null, null]);
+    m.disconnect('b');
+    expect(m.ghostOwners).toEqual(['c', null, null, null]);
+    m.reconnect('b');
+    m.reconnect('b');
+    expect(m.ghostOwners).toEqual(['c', 'b', null, null]);
+    expect(m.level.ghosts.map((g) => g.human)).toEqual([true, true, false, false]);
+    expect(m.player('b')!.connected).toBe(true);
+  });
+
+  it('a returning Paco comes back as a ghost and is in the rotation again', () => {
+    const m = new Match('multi', ['a', 'b'].map(setup), { seed: 3 });
+    m.disconnect('a');
+    expect(m.pacoId).toBe('b');
+    m.reconnect('a');
+    expect(m.ghostOwners[0]).toBe('a');
+    expect(m.player('a')!.lives).toBe(2);
+    m.disconnect('b');
+    expect(m.pacoId).toBe('a');
+  });
+});

@@ -19,7 +19,7 @@ import { LocalSession } from '../session/localSession.ts';
 import type { GameSession } from '../session/types.ts';
 import { GHOST_SKINS, PAC_SKINS, ghostSkin, isFestiveSkin } from '../skins/catalog.ts';
 import { Snow } from './snow.ts';
-import { loadHighScore, loadNetKind, loadProfile, saveHighScore, saveNetKind, saveProfile } from './storage.ts';
+import { loadHighScore, loadNetKind, loadProfile, loadSeat, saveHighScore, saveNetKind, saveProfile, saveSeat } from './storage.ts';
 
 type Screen = 'title' | 'setup' | 'lobby' | 'dev' | 'game' | 'over';
 const MENU_SCREENS: Screen[] = ['title', 'setup', 'lobby', 'dev'];
@@ -93,14 +93,23 @@ export class App {
       if (document.hidden) this.tick(performance.now());
     }, 250);
     requestAnimationFrame((t) => this.frame(t));
-    this.joinFromUrl();
+    if (!this.joinFromUrl()) this.rejoin();
+  }
+
+  /** The page was reloaded while in a game server room: go back in. */
+  private rejoin(): void {
+    const seat = loadSeat();
+    if (!seat || this.netKind !== 'online') return;
+    this.mode = 'multi';
+    this.openSetup();
+    void this.enterOnline('REJOINING...', seat.code);
   }
 
   /** Share link `?room=CODE`: joins that room right away with the saved profile. */
-  private joinFromUrl(): void {
+  private joinFromUrl(): boolean {
     const params = new URLSearchParams(location.search);
     const code = normalizeRoomCode(params.get('room') ?? '');
-    if (!isValidRoomCode(code)) return;
+    if (!isValidRoomCode(code)) return false;
     this.mode = 'multi';
     this.openSetup();
     $<HTMLInputElement>('#join-code').value = code;
@@ -109,6 +118,7 @@ export class App {
     u.searchParams.delete('room');
     history.replaceState(null, '', u.toString());
     void this.join();
+    return true;
   }
 
   // ---------------------------------------------------------------- screens
@@ -530,8 +540,17 @@ export class App {
     if (this.entering) return;
     this.entering = true;
     try {
-      const room = await this.connecting(label, () => OnlineRoom.enter(connectGame, this.profile, code));
+      const seat = loadSeat();
+      const token = seat?.code === code ? seat?.token : undefined;
+      const room = await this.connecting(label, () => OnlineRoom.enter(connectGame, this.profile, code, token));
       this.room = room;
+      saveSeat(room);
+      room.onReconnecting = () => this.room === room && this.toast('CONNECTION LOST, RECONNECTING...');
+      room.onReconnected = () => {
+        if (this.room !== room) return;
+        saveSeat(room);
+        $('#toast').classList.add('hidden');
+      };
       // The owner can change while the lobby is open, so refresh all of it.
       room.onLobbyChange = () => {
         if (this.room !== room || this.screen !== 'lobby') return;
@@ -543,6 +562,7 @@ export class App {
       this.enterLobby(room);
       $('#toast').classList.add('hidden');
     } catch (e) {
+      saveSeat(null);
       this.toast(String((e as Error).message ?? e).toUpperCase());
     } finally {
       this.entering = false;
@@ -554,6 +574,7 @@ export class App {
     room.onStart = () => this.startGame(room);
     room.onClosed = (reason) => {
       if (this.room !== room) return;
+      saveSeat(null);
       this.toast(reason.toUpperCase());
       if (this.screen !== 'over') this.quit(false);
       else $('#btn-room').classList.add('hidden');
@@ -623,6 +644,7 @@ export class App {
   }
 
   quit(dispose = true): void {
+    saveSeat(null);
     this.devGame = null;
     if (dispose) {
       if (this.room) this.room.dispose();

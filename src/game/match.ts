@@ -147,6 +147,17 @@ export class Match {
     }
   }
 
+  /** Multiplayer: a player is back. They take over an AI ghost; nobody else changes ghosts. */
+  reconnect(id: string): void {
+    const p = this.player(id);
+    if (!p || p.connected) return;
+    p.connected = true;
+    const free = this.ghostOwners.indexOf(null);
+    if (id === this.pacoId || free < 0) return;
+    this.ghostOwners[free] = id;
+    this.updateGhostOwners();
+  }
+
   step(dt: number): void {
     this.tick++;
     if (this.heartAnim >= 0) this.heartAnim += dt;
@@ -346,6 +357,10 @@ export class Match {
     const ghostsPlayers =
       this.mode === 'multi' ? this.players.filter((p) => p.connected && p.id !== this.pacoId).map((p) => p.id) : [];
     this.ghostOwners = Array.from({ length: GHOST_COUNT }, (_, i) => ghostsPlayers[i] ?? null);
+    this.updateGhostOwners();
+  }
+
+  private updateGhostOwners(): void {
     const chosen = new Map(this.players.map((p) => [p.id, p.ghostSkin]));
     this.ghostSkins = assignGhostSkins(this.ghostOwners, chosen);
     this.level.setHumanSlots(this.ghostOwners.map((o) => o !== null));

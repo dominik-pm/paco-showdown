@@ -28,6 +28,14 @@ export const NETCODE = {
   smoothTime: 0.08,
   /** Jumps longer than this (tiles) are shown at once: tunnels, respawns. */
   snapDistance: 2.5,
+  /** Seconds a vanished player may take to come back before an AI replaces them. */
+  dropGrace: 3,
+  /** Seconds a place in the lobby (or an abandoned room) is kept, e.g. while the host shares the code. */
+  seatGrace: 120,
+  /** Seconds a player's browser keeps trying to get back in. */
+  reconnectTime: 30,
+  /** Seconds without snapshots until the browser assumes the connection is dead. */
+  silence: 3,
 } as const;
 
 export const SCORE = {

@@ -111,17 +111,10 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
     let budgetAt = performance.now();
     let closed = false;
 
-    /** Frees the player's place; nothing they send counts any more. */
-    const end = () => {
-      if (closed) return;
+    const refuse = (reason: string) => {
       closed = true;
       clearTimeout(helloTimer);
-      if (!place) return;
-      place.room.leave(place.seat);
-      removeIfEmpty(place.room);
-    };
-    const refuse = (reason: string) => {
-      end();
+      if (place) place.room.leave(place.seat);
       conn.send(JSON.stringify({ t: 'end', reason } satisfies ServerMsg));
       conn.close();
     };
@@ -138,6 +131,8 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
         const msg = parsePlayerMsg(raw);
         if (!msg) return;
         if (place) {
+          // The player has moved on to a newer connection.
+          if (place.seat.conn !== conn) return;
           place.room.message(place.seat, msg);
           return removeIfEmpty(place.room);
         }
@@ -146,11 +141,17 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
         if (msg.v !== GAME_PROTOCOL_VERSION) return refuse('Version mismatch – reload the page');
         const room = roomFor(msg.code);
         if (typeof room === 'string') return refuse(room);
-        const seat = room.join(conn, msg.profile);
+        const seat = (msg.token && room.resume(conn, msg.token)) || room.join(conn, msg.profile);
         if (typeof seat === 'string') return refuse(seat);
         place = { room, seat };
       },
-      close: end,
+      /** The connection is gone; the player may come back on a new one. */
+      close() {
+        if (closed) return;
+        closed = true;
+        clearTimeout(helloTimer);
+        if (place) place.room.lost(place.seat, conn);
+      },
     };
   };
 
@@ -230,6 +231,7 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
     for (const room of rooms.values()) {
       try {
         room.advance(now);
+        removeIfEmpty(room);
       } catch (e) {
         // One broken room must not take the others down.
         console.error(`Room ${room.code} crashed`, e);
