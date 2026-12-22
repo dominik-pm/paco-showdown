@@ -227,6 +227,27 @@ export class Level {
     }
   }
 
+  /**
+   * Moves only one player-controlled character (ghost slot, -1 = Paco), for a client that
+   * predicts its own movement. Must follow the same order as step().
+   */
+  predictStep(dt: number, slot: number, want: Dir | null): void {
+    if (this.freeze > 0) {
+      this.freeze -= dt;
+      return;
+    }
+    if (this.monster) {
+      if ((this.monsterLeft -= dt) <= 0) return;
+    } else if (this.frightLeft > 0) {
+      this.frightLeft -= dt;
+      if (this.frightLeft <= 0) this.endFright();
+    }
+    if (slot < 0) {
+      this.stepPaco(dt, want);
+      this.eat();
+    } else this.stepGhost(this.ghosts[slot]!, dt, want);
+  }
+
   // ---------------------------------------------------------------- Paco
 
   private stepPaco(dt: number, want: Dir | null): void {

@@ -60,6 +60,8 @@ export class Maze {
   readonly def: MapDef;
   /** Cell indices smashed during Paco-Monster (in order). */
   readonly broken: number[] = [];
+  /** What the smashed cells were before. */
+  private readonly intact = new Map<number, number>();
   /** Bumped every time the wall layout changes. */
   version = 0;
 
@@ -174,6 +176,7 @@ export class Maze {
     const i = this.idx(x, y);
     const t = this.tiles[i]!;
     if (t === T_PATH || t === T_TUNNEL) return false;
+    this.intact.set(i, t);
     this.tiles[i] = T_PATH;
     this.broken.push(i);
     this.version++;
@@ -185,6 +188,20 @@ export class Maze {
     if (list.length === this.broken.length) return;
     for (let k = this.broken.length; k < list.length; k++) {
       const i = list[k]!;
+      this.intact.set(i, this.tiles[i]!);
+      this.tiles[i] = T_PATH;
+      this.broken.push(i);
+    }
+    this.version++;
+  }
+
+  /** Makes exactly these cells smashed, repairing any others (client prediction). */
+  resetBroken(list: readonly number[]): void {
+    if (list.length === this.broken.length && list.every((v, i) => v === this.broken[i])) return;
+    for (const i of this.broken) this.tiles[i] = this.intact.get(i)!;
+    this.broken.length = 0;
+    for (const i of list) {
+      this.intact.set(i, this.tiles[i]!);
       this.tiles[i] = T_PATH;
       this.broken.push(i);
     }
