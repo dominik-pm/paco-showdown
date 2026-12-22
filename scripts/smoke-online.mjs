@@ -1,6 +1,6 @@
 /**
  * End-to-end test of multiplayer on the game server: two real browsers, one real server.
- * Lobby → match → moving → the host leaves → the other player carries on.
+ * Lobby → match → moving → reload → the host leaves → the other player carries on.
  * Usage: npm run build && npm run smoke:online     (screenshots in ./screenshots)
  *   REQUIRE_RTC=1        fail unless both players are connected over WebRTC
  *   BASE_URL, GAME_SERVER  test an already running page / game server instead of starting them
@@ -80,6 +80,12 @@ try {
   assert(Math.abs(h.tick - g.tick) < 40, `players far apart: ${h.tick} vs ${g.tick}`);
   await host.screenshot({ path: `${OUT}/21-online-host.png` });
   await guest.screenshot({ path: `${OUT}/22-online-guest.png` });
+
+  // Reloading the page mid-match brings the player back into it.
+  const id = await guest.evaluate(() => window.__paco.room.myId);
+  await guest.reload();
+  await guest.waitForFunction((i) => window.__paco?.snapshot && window.__paco.room?.myId === i, id, { timeout: 15000 });
+  assert((await snap(guest)).players.every((p) => p.connected), 'guest should be connected again');
 
   await host.keyboard.press('Escape');
   await guest.waitForFunction(() => {
