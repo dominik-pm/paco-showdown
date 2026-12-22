@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke": "node scripts/smoke.mjs",
+    "server": "node server/main.ts",
     "relay": "node server/relay.ts",
     "check": "npm run typecheck && npm run test && npm run build",
     "start:relay": "node server/relay.ts"
